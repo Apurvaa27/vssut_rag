@@ -1,4 +1,5 @@
 """Grounded answer generation with Google Gemini."""
+
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_google_genai import ChatGoogleGenerativeAI
 
@@ -18,9 +19,13 @@ PROMPT = ChatPromptTemplate.from_messages(
             The user may also make casual conversation. Respond naturally and briefly to greetings, thanks, and other conversational messages. Do not invent university facts in casual replies. If a message mixes casual conversation with a VSSUT question, respond to both, grounding the university-related part in the excerpts.
 
             Do not cite sources or refer to excerpts, retrieval, metadata, similarity scores, or internal processing. Do not pretend to have information that was not provided.
-            """.strip(),
+            """.strip()
         ),
-        ("human", "Question:\n{question}\n\nDocument excerpts:\n{context}"),
+        (
+            "human",
+            ("Recent conversation (for context):\n{history}\n\n"
+            "Question:\n{question}\n\nDocument excerpts:\n{context}"),
+        ),
     ]
 )
 
@@ -34,19 +39,28 @@ class RAG:
             temperature=0,
         )
 
-    def ask(self, question: str, top_k: int = 5) -> tuple[str, list[dict]]:
+    def ask(
+        self,
+        question: str,
+        top_k: int = 5,
+        history: list[dict[str, str]] | None = None,
+    ) -> tuple[str, list[dict]]:
         matches = self.vector_store.search(question, top_k)
         if not matches:
             return "No documents have been indexed. Add files and run ingestion first.", []
 
-         # Keep source metadata out of the model context. It remains attached to
+        # Keep source metadata out of the model context. It remains attached to
         # each match and is formatted as citations by the CLI/UI layer.
         context = "\n\n---\n\n".join(match["document"] for match in matches)
-
+        history_text = "\n".join(
+            f"{message['role'].capitalize()}: {message['content']}"
+            for message in (history or [])
+            if message.get("role") in {"user", "assistant"}
+            and isinstance(message.get("content"), str)
+        ) or "No earlier messages."
         response = (PROMPT | self.llm).invoke(
-            {"question": question, "context": context}
+            {"question": question, "context": context, "history": history_text}
         )
-
         content = response.content
         if isinstance(content, str):
             answer = content.strip()
